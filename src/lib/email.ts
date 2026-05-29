@@ -25,13 +25,20 @@ function getResend() {
   return resendInstance;
 }
 
+export interface SendMailResult {
+  success: boolean;
+  messageId?: string;
+  simulated?: boolean;
+  error?: any;
+}
+
 interface SendMailOptions {
   to: string;
   subject: string;
   html: string;
 }
 
-async function sendViaResend(options: SendMailOptions) {
+async function sendViaResend(options: SendMailOptions): Promise<SendMailResult> {
   const resend = getResend();
   if (!resend) return { success: false, error: 'Resend API key not configured' };
   try {
@@ -54,7 +61,7 @@ async function sendViaResend(options: SendMailOptions) {
   }
 }
 
-async function sendMail(options: SendMailOptions) {
+async function sendMail(options: SendMailOptions): Promise<SendMailResult> {
   const from = process.env.SMTP_FROM || process.env.RESEND_FROM_EMAIL || '"Little Tails Pet Clinic" <onboarding@resend.dev>';
   
   if (process.env.SMTP_USER && process.env.SMTP_PASSWORD) {

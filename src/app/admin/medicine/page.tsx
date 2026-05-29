@@ -31,7 +31,7 @@ export default function AdminMedicinePage() {
   const [allMedicines, setAllMedicines] = useState<Medicine[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
-  const searchRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLFormElement>(null);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editingMedicine, setEditingMedicine] = useState<Medicine | null>(null);
