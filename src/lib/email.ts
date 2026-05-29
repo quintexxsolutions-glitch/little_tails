@@ -1,14 +1,29 @@
 import nodemailer from 'nodemailer';
+import { Resend } from 'resend';
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST || 'smtp.gmail.com',
-  port: parseInt(process.env.SMTP_PORT || '587'),
-  secure: process.env.SMTP_SECURE === 'true',
-  auth: {
-    user: process.env.SMTP_USER || '',
-    pass: process.env.SMTP_PASSWORD || '',
-  },
-});
+let transporterInstance: nodemailer.Transporter | null = null;
+function getTransporter() {
+  if (!transporterInstance) {
+    transporterInstance = nodemailer.createTransport({
+      host: process.env.SMTP_HOST || 'smtp.gmail.com',
+      port: parseInt(process.env.SMTP_PORT || '587'),
+      secure: process.env.SMTP_SECURE === 'true',
+      auth: {
+        user: process.env.SMTP_USER || '',
+        pass: process.env.SMTP_PASSWORD || '',
+      },
+    });
+  }
+  return transporterInstance;
+}
+
+let resendInstance: Resend | null = null;
+function getResend() {
+  if (!resendInstance && process.env.RESEND_API_KEY) {
+    resendInstance = new Resend(process.env.RESEND_API_KEY);
+  }
+  return resendInstance;
+}
 
 interface SendMailOptions {
   to: string;
@@ -16,28 +31,63 @@ interface SendMailOptions {
   html: string;
 }
 
-async function sendMail(options: SendMailOptions) {
-  const from = process.env.SMTP_FROM || process.env.RESEND_FROM_EMAIL || '"Little Tails Pet Clinic" <onboarding@resend.dev>';
-  
-  if (!process.env.SMTP_USER || !process.env.SMTP_PASSWORD) {
-    console.warn(`⚠️ SMTP credentials not configured (SMTP_USER/SMTP_PASSWORD is missing). Simulating email to ${options.to}:`);
-    console.log(`📧 Subject: ${options.subject}`);
-    return { success: true, simulated: true };
-  }
-
+async function sendViaResend(options: SendMailOptions) {
+  const resend = getResend();
+  if (!resend) return { success: false, error: 'Resend API key not configured' };
   try {
-    const info = await transporter.sendMail({
+    const from = process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev';
+    const response = await resend.emails.send({
       from,
       to: options.to,
       subject: options.subject,
       html: options.html,
     });
-    console.log(`📧 Email sent successfully: ${info.messageId}`);
-    return { success: true, messageId: info.messageId };
+    if (response.error) {
+      console.error('Resend API error:', response.error);
+      return { success: false, error: response.error };
+    }
+    console.log(`📧 Email sent successfully via Resend API: ${response.data?.id}`);
+    return { success: true, messageId: response.data?.id };
   } catch (error) {
-    console.error('Nodemailer send error:', error);
+    console.error('Resend catch error:', error);
     return { success: false, error };
   }
+}
+
+async function sendMail(options: SendMailOptions) {
+  const from = process.env.SMTP_FROM || process.env.RESEND_FROM_EMAIL || '"Little Tails Pet Clinic" <onboarding@resend.dev>';
+  
+  if (process.env.SMTP_USER && process.env.SMTP_PASSWORD) {
+    try {
+      const transporter = getTransporter();
+      const info = await transporter.sendMail({
+        from,
+        to: options.to,
+        subject: options.subject,
+        html: options.html,
+      });
+      console.log(`📧 Email sent successfully via SMTP: ${info.messageId}`);
+      return { success: true, messageId: info.messageId };
+    } catch (error) {
+      console.error('⚠️ Nodemailer SMTP send failed, trying Resend API fallback...', error);
+      const resend = getResend();
+      if (resend) {
+        return sendViaResend(options);
+      }
+      return { success: false, error };
+    }
+  }
+
+  // If SMTP is not configured but Resend is
+  const resend = getResend();
+  if (resend) {
+    return sendViaResend(options);
+  }
+
+  // Fallback to simulation mode if neither works
+  console.warn(`⚠️ Neither SMTP nor Resend is configured. Simulating email to ${options.to}:`);
+  console.log(`📧 Subject: ${options.subject}`);
+  return { success: true, simulated: true };
 }
 
 interface ReminderEmailData {
