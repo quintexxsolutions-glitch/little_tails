@@ -8,7 +8,7 @@ import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import Modal from '@/components/ui/Modal';
 import LoadingSpinner from '@/components/ui/LoadingSpinner';
-import { Plus, Pencil, Trash2, AlertTriangle, Package, AlertCircle, Search } from 'lucide-react';
+import { Plus, Pencil, Trash2, AlertTriangle, Package, AlertCircle, Search, DownloadCloud, UploadCloud, CheckCircle2, XCircle, RefreshCw } from 'lucide-react';
 import { formatDate, parseQuantityNumber } from '@/lib/utils';
 import toast from 'react-hot-toast';
 
@@ -42,6 +42,112 @@ export default function AdminMedicinePage() {
     unit: 'tablets', price: 0, expiryDate: '', manufacturer: '',
     batchNumber: '', minStock: '10',
   });
+
+  // Medicine Backup States
+  const [isExporting, setIsExporting] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [showProgressModal, setShowProgressModal] = useState(false);
+  const [importStatus, setImportStatus] = useState<'idle' | 'importing' | 'success' | 'validation_error' | 'db_error'>('idle');
+  const [importStats, setImportStats] = useState<{ processed: number; added: number; updated: number; skipped: number; failed: number } | null>(null);
+  const [importErrors, setImportErrors] = useState<Array<{ sheet: string; row: number; message: string }>>([]);
+  const [dbErrorMessage, setDbErrorMessage] = useState('');
+
+  const handleExportMedicine = async () => {
+    setIsExporting(true);
+    const toastId = toast.loading('Generating Medicine Stock Excel...');
+    try {
+      const response = await fetch('/api/admin/medicine/backup/export');
+      if (!response.ok) {
+        throw new Error('Export failed');
+      }
+      
+      const contentDisposition = response.headers.get('Content-Disposition');
+      let filename = `Medicine_Stock_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      if (contentDisposition) {
+        const matches = /filename="([^"]+)"/.exec(contentDisposition);
+        if (matches && matches[1]) {
+          filename = matches[1];
+        }
+      }
+      
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      
+      toast.success('Medicine Stock exported successfully! 📄', { id: toastId });
+    } catch (error) {
+      console.error('Export error:', error);
+      toast.error('Failed to export Medicine Stock', { id: toastId });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    
+    if (!file.name.endsWith('.xlsx')) {
+      toast.error('Please upload only .xlsx Excel files');
+      e.target.value = '';
+      return;
+    }
+    
+    setImportFile(file);
+    setShowConfirmModal(true);
+    e.target.value = '';
+  };
+
+  const handleImportMedicine = async () => {
+    if (!importFile) return;
+    
+    setShowConfirmModal(false);
+    setShowProgressModal(true);
+    setImportStatus('importing');
+    setImportErrors([]);
+    setDbErrorMessage('');
+    
+    const formDataObj = new FormData();
+    formDataObj.append('file', importFile);
+    
+    try {
+      const response = await fetch('/api/admin/medicine/backup/import', {
+        method: 'POST',
+        body: formDataObj,
+      });
+      
+      const result = await response.json();
+      
+      if (response.status === 200 && result.success) {
+        setImportStatus('success');
+        setImportStats(result.stats);
+        toast.success('Medicine Stock imported successfully!');
+        fetchMedicines(search);
+        void fetchAllMedicines();
+      } else if (response.status === 400) {
+        setImportStatus('validation_error');
+        setImportStats(result.stats);
+        setImportErrors(result.errors || []);
+        toast.error(result.message || 'Validation errors found');
+      } else {
+        setImportStatus('db_error');
+        setDbErrorMessage(result.message || result.error || 'Database import failed');
+        toast.error(result.message || 'Database import failed');
+      }
+    } catch (error) {
+      console.error('Import error:', error);
+      setImportStatus('db_error');
+      setDbErrorMessage('Failed to connect to the server or database transaction rolled back.');
+      toast.error('Failed to import Medicine Stock');
+    }
+  };
 
   const fetchMedicines = async (query = '') => {
     try {
@@ -252,9 +358,34 @@ export default function AdminMedicinePage() {
           <h2 className="text-2xl font-bold text-[var(--color-text)]">Medicine Stock</h2>
           <p className="text-[var(--color-text-secondary)]">Manage inventory and track stock levels</p>
         </div>
-        <Button onClick={() => { resetForm(); setEditingMedicine(null); setShowModal(true); }}>
-          <Plus size={18} /> Add Medicine
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant="outline"
+            onClick={handleExportMedicine}
+            loading={isExporting}
+            className="gap-2 text-[#1565C0] border-[#1565C0] hover:bg-blue-50"
+          >
+            <DownloadCloud size={16} />
+            Export Stock
+          </Button>
+          
+          <label className="inline-flex">
+            <input
+              type="file"
+              accept=".xlsx"
+              className="hidden"
+              onChange={handleFileChange}
+            />
+            <span className="inline-flex items-center justify-center font-semibold rounded-xl transition-all duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 bg-white border-2 border-[#1565C0] text-[#1565C0] hover:bg-blue-50 cursor-pointer px-4 py-2 text-sm gap-2 shadow-sm">
+              <UploadCloud size={16} />
+              Import Stock
+            </span>
+          </label>
+
+          <Button onClick={() => { resetForm(); setEditingMedicine(null); setShowModal(true); }}>
+            <Plus size={18} /> Add Medicine
+          </Button>
+        </div>
       </div>
 
       {/* Low Stock Alert */}
@@ -541,6 +672,188 @@ export default function AdminMedicinePage() {
             <Button type="submit" loading={formLoading} className="flex-1">{editingMedicine ? 'Update' : 'Add Medicine'}</Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Confirmation Modal */}
+      <Modal
+        isOpen={showConfirmModal}
+        onClose={() => { setShowConfirmModal(false); setImportFile(null); }}
+        title="Confirm Medicine Import"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 p-3 bg-amber-50 border border-amber-200 rounded-xl">
+            <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={20} />
+            <div className="text-sm text-amber-800">
+              <p className="font-bold">Important Notice:</p>
+              <ul className="list-disc list-inside mt-1 space-y-1">
+                <li>This will upload medicine inventory from <strong className="font-semibold">{importFile?.name}</strong>.</li>
+                <li>Existing medicines with matching names, categories, and batches will be <strong>updated</strong> instead of duplicated.</li>
+                <li>The import runs inside a database transaction and will be rolled back completely if any validation or insertion fails.</li>
+              </ul>
+            </div>
+          </div>
+          <p className="text-[#5F6B7A] text-sm">
+            Are you sure you want to proceed with importing the medicine inventory?
+          </p>
+          <div className="flex justify-end gap-3 pt-2">
+            <Button
+              variant="ghost"
+              onClick={() => { setShowConfirmModal(false); setImportFile(null); }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="success"
+              onClick={handleImportMedicine}
+            >
+              Confirm &amp; Import
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Progress & Results Modal */}
+      <Modal
+        isOpen={showProgressModal}
+        onClose={() => { 
+          if (importStatus !== 'importing') {
+            setShowProgressModal(false);
+            setImportFile(null);
+            setImportStatus('idle');
+          }
+        }}
+        title="Import Status"
+        size={importStatus === 'validation_error' ? 'lg' : 'md'}
+      >
+        <div className="space-y-6">
+          {/* Importing Progress State */}
+          {importStatus === 'importing' && (
+            <div className="flex flex-col items-center justify-center py-8 space-y-4">
+              <RefreshCw className="text-[#1565C0] animate-spin" size={48} />
+              <div className="text-center">
+                <p className="font-semibold text-lg text-[#1A2332]">Uploading &amp; Importing Medicine Stock...</p>
+                <p className="text-sm text-[#5F6B7A] mt-1">Please do not close this window. Validating records and applying database transactions...</p>
+              </div>
+            </div>
+          )}
+
+          {/* Success Result State */}
+          {importStatus === 'success' && (
+            <div className="space-y-4">
+              <div className="flex flex-col items-center justify-center py-4 space-y-2">
+                <CheckCircle2 className="text-[#2E7D32]" size={48} />
+                <p className="font-bold text-xl text-[#1A2332]">Import Completed Successfully!</p>
+                <p className="text-sm text-green-700 bg-green-50 px-3 py-1 rounded-full font-medium">Inventory changes committed safely</p>
+              </div>
+              
+              {importStats && (
+                <div className="bg-[#F5F7FA] border border-[#DDE3EC] rounded-xl p-4 space-y-3">
+                  <h4 className="font-bold text-sm text-[#1A2332] uppercase tracking-wider">Import Statistics</h4>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="bg-white border border-[#DDE3EC] rounded-lg p-3 text-center">
+                      <p className="text-xs text-[#5F6B7A]">Total Processed</p>
+                      <p className="text-xl font-bold text-[#1A2332]">{importStats.processed}</p>
+                    </div>
+                    <div className="bg-white border border-[#DDE3EC] rounded-lg p-3 text-center">
+                      <p className="text-xs text-[#5F6B7A]">New Added</p>
+                      <p className="text-xl font-bold text-[#2E7D32]">{importStats.added}</p>
+                    </div>
+                    <div className="bg-white border border-[#DDE3EC] rounded-lg p-3 text-center">
+                      <p className="text-xs text-[#5F6B7A]">Existing Updated</p>
+                      <p className="text-xl font-bold text-[#1565C0]">{importStats.updated}</p>
+                    </div>
+                    <div className="bg-white border border-[#DDE3EC] rounded-lg p-3 text-center">
+                      <p className="text-xs text-[#5F6B7A]">Records Skipped</p>
+                      <p className="text-xl font-bold text-amber-600">{importStats.skipped ?? 0}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-2">
+                <Button
+                  variant="primary"
+                  onClick={() => { setShowProgressModal(false); setImportFile(null); }}
+                >
+                  Done
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Validation Error State */}
+          {importStatus === 'validation_error' && (
+            <div className="space-y-4">
+              <div className="flex flex-col items-center justify-center py-2 space-y-2">
+                <AlertTriangle className="text-amber-500" size={48} />
+                <p className="font-bold text-xl text-[#1A2332]">Import Aborted</p>
+                <p className="text-sm text-amber-700 bg-amber-50 px-3 py-1 rounded-full font-medium">
+                  Validation failed. No database changes were made.
+                </p>
+              </div>
+
+              {importStats && (
+                <div className="flex items-center justify-between text-sm bg-[#F5F7FA] border border-[#DDE3EC] rounded-xl px-4 py-2.5">
+                  <span className="text-[#5F6B7A]">Processed in file: <strong className="text-[#1A2332]">{importStats.processed}</strong></span>
+                  <span className="text-red-600 font-bold">Failed items: {importStats.failed}</span>
+                </div>
+              )}
+
+              {importErrors.length > 0 && (
+                <div className="space-y-2">
+                  <p className="font-bold text-sm text-[#1A2332]">Validation Error Log:</p>
+                  <div className="max-h-60 overflow-y-auto border border-red-100 bg-red-50/30 rounded-xl divide-y divide-red-100">
+                    {importErrors.map((err, index) => (
+                      <div key={index} className="p-3 text-xs text-red-800 flex gap-2">
+                        <span className="font-mono bg-red-100 px-1.5 py-0.5 rounded text-red-700 shrink-0">
+                          Row {err.row}
+                        </span>
+                        <span>{err.message}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-2">
+                <Button
+                  variant="primary"
+                  onClick={() => { setShowProgressModal(false); setImportFile(null); }}
+                >
+                  Close &amp; Fix File
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* DB/Server Error State */}
+          {importStatus === 'db_error' && (
+            <div className="space-y-4">
+              <div className="flex flex-col items-center justify-center py-4 space-y-2">
+                <XCircle className="text-[#E53935]" size={48} />
+                <p className="font-bold text-xl text-[#1A2332]">Database Import Failed</p>
+                <p className="text-sm text-red-700 bg-red-50 px-3 py-1 rounded-full font-medium">
+                  Transaction Safely Rolled Back
+                </p>
+              </div>
+
+              <div className="bg-red-50 border border-red-100 rounded-xl p-4 text-sm text-red-800">
+                <p className="font-bold">Error details:</p>
+                <p className="font-mono mt-1 whitespace-pre-wrap break-all text-xs bg-white/50 p-2.5 rounded border border-red-200">{dbErrorMessage}</p>
+                <p className="text-xs text-red-600 mt-2">All modifications were canceled. The database remains unchanged.</p>
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <Button
+                  variant="primary"
+                  onClick={() => { setShowProgressModal(false); setImportFile(null); }}
+                >
+                  Close
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   );

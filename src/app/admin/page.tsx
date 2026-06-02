@@ -84,7 +84,7 @@ export default function AdminDashboardPage() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showProgressModal, setShowProgressModal] = useState(false);
   const [importStatus, setImportStatus] = useState<'idle' | 'importing' | 'success' | 'validation_error' | 'db_error'>('idle');
-  const [importStats, setImportStats] = useState<{ processed: number; added: number; updated: number; failed: number } | null>(null);
+  const [importStats, setImportStats] = useState<{ processed: number; added: number; updated: number; skipped: number; failed: number } | null>(null);
   const [importErrors, setImportErrors] = useState<Array<{ sheet: string; row: number; message: string }>>([]);
   const [dbErrorMessage, setDbErrorMessage] = useState('');
 
@@ -774,9 +774,13 @@ export default function AdminDashboardPage() {
                       <p className="text-xs text-[#5F6B7A]">New Added</p>
                       <p className="text-xl font-bold text-[#2E7D32]">{importStats.added}</p>
                     </div>
-                    <div className="bg-white border border-[#DDE3EC] rounded-lg p-3 text-center col-span-2">
+                    <div className="bg-white border border-[#DDE3EC] rounded-lg p-3 text-center">
                       <p className="text-xs text-[#5F6B7A]">Existing Updated</p>
                       <p className="text-xl font-bold text-[#1565C0]">{importStats.updated}</p>
+                    </div>
+                    <div className="bg-white border border-[#DDE3EC] rounded-lg p-3 text-center">
+                      <p className="text-xs text-[#5F6B7A]">Records Skipped</p>
+                      <p className="text-xl font-bold text-amber-600">{importStats.skipped ?? 0}</p>
                     </div>
                   </div>
                 </div>
